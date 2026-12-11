@@ -21,7 +21,7 @@ Each utility has a docstring with details, for example `?Pool` in the REPL.
 - `OrderedSynchronizer`: lets concurrent tasks run a step in a fixed order with
   `put!(f, sync, i)`.
 - `try_with_timeout`: runs `f` in a task and throws `TimeoutException` if it does not
-  finish in time.
+  finish in time. The task can check `timedout[]` to stop work after the timeout.
 - `Worker`, `remote_eval`, `remote_fetch`, `terminate!`: run code in a separate Julia
   process.
 - `@wkspawn`: like `Threads.@spawn`, but the finished task drops its code and

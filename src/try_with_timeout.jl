@@ -14,9 +14,8 @@ end
 """
     TimedOut
 
-Helper object passed to user-provided `f` in `try_with_timeout`
-that allows checking if the calling context reached a time out.
-Call `x[]`, which returns a `Bool`, to check if the timeout was reached.
+A flag passed to the callback by [`try_with_timeout`](@ref).
+Read `timedout[]` inside the callback to check whether the timeout has fired.
 """
 struct TimedOut{T}
     ch::Channel{T}
@@ -27,50 +26,40 @@ Base.getindex(x::TimedOut) = !isopen(x.ch)
 """
     try_with_timeout(f, timeout, T=Any) -> T
 
-Run `f` in a new task, and return its result. If `f` does not complete within
-`timeout` seconds, throw a `TimeoutException`. If `f` throws an exception, rethrow
-it. If `f` completes successfully, return its result.
-`f` should be of the form `f(x::TimedOut)`, where `x` is a `TimedOut` object.
-This allows the calling function to check whether the timeout has been reached
-by checking `x[]` and if `true`, the timeout was reached and the function can
-cancel/abort gracefully. The 3rd argument `T` is optional (default `Any`) and
-allows passing an expected return type that `f` should return; this allows avoiding
-a dynamic dispatch from non-inferability of using `try_with_timeout` with `f`.
+Run `f(timedout)` in a new task and wait up to `timeout` seconds for its
+result. If the timeout fires first, the caller gets a [`TimeoutException`](@ref).
+The task can keep running. Check `timedout[]` between units of work to stop
+early, and use `finally` for cleanup.
+
+The timer needs a chance to run. If the task does CPU-intensive work in a
+loop, call `yield()` periodically, especially on a single thread.
+
+If `f` throws before the timeout, the caller gets a `CapturedException`
+containing the original exception in `.ex` and its backtrace. The optional
+return type `T` helps inference. The result must already be an instance of
+`T`, or the caller gets a `CapturedException` wrapping a `TypeError`.
 
 # Examples
 
 ```julia
-julia> try_with_timeout(_ -> 1, 1)
-1
+using ConcurrentUtilities
 
-julia> try_with_timeout(_ -> sleep(3), 1)
-ERROR: TimeoutException: try_with_timeout timed out after 1.0 seconds
-Stacktrace:
- [1] try_with_timeout(::var"#1#2", ::Int64) at ./REPL[1]:1
- [2] top-level scope at REPL[2]:1
+try_with_timeout(_ -> 42, 1, Int)  # returns 42
 
-julia> try_with_timeout(_ -> error("hey"), 1)
-ERROR: hey
-Stacktrace:
- [1] error(::String) at ./error.jl:33
- [2] (::var"#1#2")(::TimedOut{Any}) at ./REPL[1]:1
- [3] try_with_timeout(::var"#1#2", ::Int64) at ./REPL[1]:1
- [4] top-level scope at REPL[3]:1
-
-julia> try_with_timeout(_ -> 1, 1, Int)
-1
-
-# usage with `TimedOut`
-julia> try_with_timeout(1) do timedout
-    while !timedout[]
-        # do iterative computation that may take too long
+# Wait for a result without leaving a polling task running after timeout.
+function wait_for_result(result, seconds)
+    try_with_timeout(seconds) do timedout
+        while !isready(result)
+            timedout[] && return
+            sleep(0.01)
+        end
+        return fetch(result)
     end
 end
 
-julia> try_with_timeout(1) do timedout
-    sleep(3)
-    timedout[] && abort_gracefully()
-end
+result = Channel{Int}(1)
+put!(result, 42)
+wait_for_result(result, 1)  # returns 42
 ```
 """
 function try_with_timeout(f, timeout, ::Type{T}=Any) where {T}
