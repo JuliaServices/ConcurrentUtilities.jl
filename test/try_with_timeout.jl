@@ -3,13 +3,13 @@ using ConcurrentUtilities, Test
 @testset "try_with_timeout" begin
     # test non time out
     @test try_with_timeout(_ -> 1, 1) === 1
-    # test time out
-    @test_throws TimeoutException try_with_timeout(1) do timedout
-        sleep(3)
-        # this is a weird place to test, but it _does_
-        # print a failure if it doesn't work
-        @test timedout[]
+    # Observe the timeout in the worker and check its result in the test task.
+    observed = Channel{Bool}(1)
+    @test_throws TimeoutException try_with_timeout(0.1) do timedout
+        put!(observed, timedwait(() -> timedout[], 5) == :ok)
     end
+    @test timedwait(() -> isready(observed), 10) == :ok
+    @test isready(observed) && take!(observed)
     # test exception
     @test_throws ErrorException try
         try_with_timeout(_ -> error("hey"), 1)
